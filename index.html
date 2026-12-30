@@ -994,7 +994,7 @@ async function init() {
   try {
     const [
       { initializeApp },
-      { getFirestore, collection, query, orderBy, onSnapshot, addDoc, doc, getDoc, setDoc, deleteDoc, updateDoc, arrayUnion, increment, serverTimestamp, limit },
+      { getFirestore, collection, query, orderBy, onSnapshot, addDoc, doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc, arrayUnion, increment, serverTimestamp, limit },
       { getAuth, signInAnonymously, onAuthStateChanged }
     ] = await Promise.all([
       import('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js'),
@@ -1004,7 +1004,7 @@ async function init() {
     const app = initializeApp(firebaseConfig);
     db = getFirestore(app);
     auth = getAuth(app);
-    window.FB = { collection, query, orderBy, onSnapshot, addDoc, doc, getDoc, setDoc, deleteDoc, updateDoc, arrayUnion, increment, serverTimestamp, limit };
+    window.FB = { collection, query, orderBy, onSnapshot, addDoc, doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc, arrayUnion, increment, serverTimestamp, limit };
     await signInAnonymously(auth);
     onAuthStateChanged(auth, u => {
       if (u) {
@@ -1113,23 +1113,29 @@ $('createBtn').onclick = async () => {
   }
 };
 
-function verifyAccessAndCapacity(room, id) {
+function verifyAccessAndCapacity(room, id, liveMemberCount = null) {
   const bypass = isSupremeAdmin || isHostOfRoom(room);
   const requiredCode = String(room.accessCode || '').trim();
   if (requiredCode && !bypass) {
     const savedCode = sessionStorage.getItem('nyos-code-' + id) || '';
-    const entered = savedCode === requiredCode
-      ? savedCode
-      : (prompt(`'${room.title}'은 비밀방입니다. 방장에게 공유받은 입장 코드를 입력하세요:`) ?? '');
-    if (entered.trim() !== requiredCode) {
+    let entered = savedCode;
+    if (entered !== requiredCode) {
+      const input = prompt(`'${room.title}'은 비밀방입니다. 방장에게 공유받은 입장 코드를 입력하세요:`);
+      if (input === null) return false;
+      entered = input.trim();
+    }
+    if (entered !== requiredCode) {
+      sessionStorage.removeItem('nyos-code-' + id);
       alert('입장 코드가 일치하지 않습니다.');
       return false;
     }
-    sessionStorage.setItem('nyos-code-' + id, entered.trim());
+    sessionStorage.setItem('nyos-code-' + id, entered);
   }
 
   const maxCap = Number(room.maxMembers) > 0 ? Number(room.maxMembers) : null;
-  const currentOnline = getOnlineCountForRoom({ id, ...room });
+  const currentOnline = typeof liveMemberCount === 'number'
+    ? liveMemberCount
+    : getOnlineCountForRoom({ id, ...room });
   const alreadyInside = Boolean(roomMembers && roomMembers[uid]);
   if (maxCap !== null && !bypass && !alreadyInside && currentOnline >= maxCap) {
     alert(`이 방은 최대 ${maxCap}명까지 입장할 수 있습니다. 현재 정원이 가득 찼습니다.`);
@@ -1139,6 +1145,7 @@ function verifyAccessAndCapacity(room, id) {
 }
 
 async function enterRoom(id) {
+  if (!id) return;
   resetMediaState();
   isExplodingRoom = false;
 
@@ -1152,7 +1159,8 @@ async function enterRoom(id) {
       alert('이 방에서 강퇴되어 입장할 수 없습니다.');
       return;
     }
-    if (!verifyAccessAndCapacity(found, found.id)) return;
+    const demoCount = Object.keys(demoMembers[found.id] || {}).length;
+    if (!verifyAccessAndCapacity(found, found.id, demoCount)) return;
 
     currentRoom = { ...found };
     demoMembers[currentRoom.id] = demoMembers[currentRoom.id] || {};
@@ -1163,87 +1171,97 @@ async function enterRoom(id) {
     return;
   }
 
-  const { doc, getDoc, getDocs, setDoc, updateDoc, increment, collection, query, orderBy, onSnapshot } = window.FB;
-  const snap = await getDoc(doc(db, 'rooms', id));
-  if (!snap.exists() || snap.data().active === false) {
-    alert('존재하지 않거나 종료된 파티입니다.');
-    history.pushState({}, '', location.pathname);
-    return;
-  }
+  try {
+    const { doc, getDoc, getDocs, setDoc, updateDoc, increment, collection, query, orderBy, onSnapshot } = window.FB;
+    const snap = await getDoc(doc(db, 'rooms', id));
+    if (!snap.exists() || snap.data().active === false) {
+      alert('존재하지 않거나 종료된 파티입니다.');
+      history.pushState({}, '', location.pathname);
+      return;
+    }
 
-  const roomData = snap.data();
-  if (Array.isArray(roomData.kickedUids) && roomData.kickedUids.includes(uid) && !isSupremeAdmin) {
-    alert('이 방에서 강퇴되어 입장할 수 없습니다.');
-    history.pushState({}, '', location.pathname);
-    return;
-  }
+    const roomData = snap.data();
+    if (Array.isArray(roomData.kickedUids) && roomData.kickedUids.includes(uid) && !isSupremeAdmin) {
+      alert('이 방에서 강퇴되어 입장할 수 없습니다.');
+      history.pushState({}, '', location.pathname);
+      return;
+    }
 
-  const liveMemberSnap = await getDocs(collection(db, 'rooms', id, 'members')).catch(() => null);
-  if (liveMemberSnap) {
-    lobbyOnlineCounts.set(id, liveMemberSnap.size);
-  }
-  if (!verifyAccessAndCapacity(roomData, id)) {
-    history.pushState({}, '', location.pathname);
-    return;
-  }
+    let liveMemberCount = null;
+    try {
+      const liveMemberSnap = await getDocs(collection(db, 'rooms', id, 'members'));
+      liveMemberCount = liveMemberSnap.size;
+      lobbyOnlineCounts.set(id, liveMemberCount);
+    } catch (memberErr) {
+      console.warn('멤버 수 조회 실패, 기존 값으로 진행:', memberErr);
+    }
 
-  cleanupLobbyMemberListeners();
-  currentRoom = { id, ...roomData };
-  await setDoc(doc(db, 'rooms', id, 'members', uid), {
-    name: getNickname(),
-    joinedAt: Date.now()
-  }, { merge: true }).catch(() => {});
-  updateDoc(doc(db, 'rooms', id), { memberCount: increment(1) }).catch(() => {});
-  showPartyUI(currentRoom);
+    if (!verifyAccessAndCapacity(roomData, id, liveMemberCount)) {
+      history.pushState({}, '', location.pathname);
+      return;
+    }
 
-  if (unsubRoomDoc) unsubRoomDoc();
-  unsubRoomDoc = onSnapshot(doc(db, 'rooms', id), d => {
-    if (!d.exists() || d.data().active === false) {
-      if (!isExplodingRoom) {
-        alert('파티가 폭파되어 종료되었습니다.');
-        leaveRoom(true);
+    cleanupLobbyMemberListeners();
+    currentRoom = { id, ...roomData };
+    await setDoc(doc(db, 'rooms', id, 'members', uid), {
+      name: getNickname(),
+      joinedAt: Date.now()
+    }, { merge: true }).catch(() => {});
+    updateDoc(doc(db, 'rooms', id), { memberCount: increment(1) }).catch(() => {});
+    showPartyUI(currentRoom);
+
+    if (unsubRoomDoc) unsubRoomDoc();
+    unsubRoomDoc = onSnapshot(doc(db, 'rooms', id), d => {
+      if (!d.exists() || d.data().active === false) {
+        if (!isExplodingRoom) {
+          alert('파티가 폭파되어 종료되었습니다.');
+          leaveRoom(true);
+        }
+        return;
       }
-      return;
-    }
 
-    const latest = { id, ...d.data() };
+      const latest = { id, ...d.data() };
 
-    if (Array.isArray(latest.kickedUids) && latest.kickedUids.includes(uid) && !isHostOfRoom(latest) && !isSupremeAdmin) {
-      alert('방장에 의해 파티에서 내보내졌습니다.');
-      leaveRoom(true);
-      return;
-    }
+      if (Array.isArray(latest.kickedUids) && latest.kickedUids.includes(uid) && !isHostOfRoom(latest) && !isSupremeAdmin) {
+        alert('방장에 의해 파티에서 내보내졌습니다.');
+        leaveRoom(true);
+        return;
+      }
 
-    const songChanged = latest.songName !== currentRoom.songName || latest.songUrl !== currentRoom.songUrl;
-    currentRoom = latest;
-    updatePartyCapacityAndCodeUI(latest);
-    $('partySong').textContent = '♫ ' + latest.songName;
+      const songChanged = latest.songName !== currentRoom.songName || latest.songUrl !== currentRoom.songUrl;
+      currentRoom = latest;
+      updatePartyCapacityAndCodeUI(latest);
+      $('partySong').textContent = '♫ ' + latest.songName;
 
-    if (songChanged) {
-      hasStartedPlayback = false;
-      ready = false;
-      $('readyBtn').disabled = false;
-      $('readyBtn').textContent = '🎧 재생 준비하기';
-      setupMediaPreview(latest.songUrl, { autoplay: false, mute: false, start: 0 });
-      setStatus('musicStatus', '방장이 곡을 변경했습니다! [재생 준비하기]를 눌러주세요.');
-    }
-    syncHostPanelVisibility();
-  });
+      if (songChanged) {
+        hasStartedPlayback = false;
+        ready = false;
+        $('readyBtn').disabled = false;
+        $('readyBtn').textContent = '🎧 재생 준비하기';
+        setupMediaPreview(latest.songUrl, { autoplay: false, mute: false, start: 0 });
+        setStatus('musicStatus', '방장이 곡을 변경했습니다! [재생 준비하기]를 눌러주세요.');
+      }
+      syncHostPanelVisibility();
+    });
 
-  if (unsubMembers) unsubMembers();
-  unsubMembers = onSnapshot(collection(db, 'rooms', id, 'members'), mSnap => {
-    const nextMap = {};
-    mSnap.forEach(m => { nextMap[m.id] = m.data(); });
-    roomMembers = nextMap;
-    updatePartyCapacityAndCodeUI(currentRoom);
-    renderHostMembers();
-  });
+    if (unsubMembers) unsubMembers();
+    unsubMembers = onSnapshot(collection(db, 'rooms', id, 'members'), mSnap => {
+      const nextMap = {};
+      mSnap.forEach(m => { nextMap[m.id] = m.data(); });
+      roomMembers = nextMap;
+      updatePartyCapacityAndCodeUI(currentRoom);
+      renderHostMembers();
+    });
 
-  if (unsubMsgs) unsubMsgs();
-  unsubMsgs = onSnapshot(
-    query(collection(db, 'rooms', id, 'messages'), orderBy('createdAt', 'asc')),
-    s => renderMessages(s.docs.map(d => d.data()))
-  );
+    if (unsubMsgs) unsubMsgs();
+    unsubMsgs = onSnapshot(
+      query(collection(db, 'rooms', id, 'messages'), orderBy('createdAt', 'asc')),
+      s => renderMessages(s.docs.map(d => d.data()))
+    );
+  } catch (err) {
+    console.error('입장 처리 오류:', err);
+    alert('방에 입장하는 중 오류가 발생했습니다. 콘솔(F12)에서 상세 내용을 확인해주세요.');
+  }
 }
 
 function updatePartyCapacityAndCodeUI(room) {
