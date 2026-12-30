@@ -22,7 +22,8 @@ body{
 button,input,textarea{font:inherit}
 button{
   cursor:pointer; border:0; border-radius:12px; padding:11px 15px;
-  background:var(--accent); color:#17122b; font-weight:750; transition:transform .12s, opacity .15s;
+  background:var(--accent); color:#17122b; font-weight:750;
+  touch-action:manipulation; transition:transform .12s, opacity .15s;
 }
 button:hover:not(:disabled){opacity:.92}
 button:active:not(:disabled){transform:scale(.98)}
@@ -81,6 +82,7 @@ a:hover{text-decoration:underline}
 }
 .report-meta{color:var(--muted); margin-top:4px}
 .grid{display:grid; grid-template-columns:1.1fr .9fr; gap:16px; align-items:start}
+.two-col{display:grid; grid-template-columns:1fr 1fr; gap:10px}
 .panel{
   background:linear-gradient(145deg,#211d3b,#19162e);
   border:1px solid var(--line); border-radius:20px; padding:20px;
@@ -103,6 +105,8 @@ a:hover{text-decoration:underline}
   background:#1c1831; border:1px solid #3c355c;
 }
 .meta-pill.online{color:var(--accent); border-color:#5b4f8c}
+.meta-pill.secret{color:var(--pink); border-color:#7c486f}
+.meta-pill.full{color:var(--danger); border-color:#7d3958}
 .tag{font-size:11px; color:var(--green)}
 .tag.live{color:var(--pink)}
 .row{display:flex; gap:8px; align-items:center; flex-wrap:wrap}
@@ -124,7 +128,7 @@ label{display:block; font-size:12px; color:var(--muted); margin:12px 0 6px}
 }
 .msg{font-size:13px; line-height:1.5; overflow-wrap:anywhere; display:flex; justify-content:space-between; align-items:flex-start; gap:8px}
 .msg b{color:var(--pink); margin-right:6px}
-.msg .mini-report{padding:2px 7px; font-size:11px; border-radius:8px; flex-shrink:0}
+.msg .mini-report{padding:4px 8px; font-size:11px; border-radius:8px; flex-shrink:0}
 .msg.sys{color:var(--green); font-size:12px; justify-content:center; text-align:center; padding:4px 0}
 .chat-send{display:flex; gap:7px; margin-top:9px}
 .chat-send input{flex:1}
@@ -156,7 +160,7 @@ label{display:block; font-size:12px; color:var(--muted); margin:12px 0 6px}
 .status.danger{color:var(--danger)}
 .empty{padding:28px 10px; text-align:center; color:var(--muted); font-size:13px; line-height:1.6}
 @media(max-width:760px){
-  .grid{grid-template-columns:1fr!important}
+  .grid,.two-col{grid-template-columns:1fr!important}
   .hero{padding-top:36px}
   .panel{padding:16px}
   .top{align-items:flex-start}
@@ -198,7 +202,7 @@ label{display:block; font-size:12px; color:var(--muted); margin:12px 0 6px}
 
   <div class="dev-bar">
     <div>
-      🔐 <strong>개발자 모드</strong> <span id="devStatusText" class="sub">암호 입력 시 절대자 방 폭파 및 신고함 열람 가능</span>
+      🔐 <strong>개발자 모드</strong> <span id="devStatusText" class="sub">암호 입력 시 신고함 열람 및 절대자 방 폭파 가능</span>
     </div>
     <div class="dev-controls">
       <input id="devPassInput" type="password" placeholder="개발자 암호 입력">
@@ -208,10 +212,10 @@ label{display:block; font-size:12px; color:var(--muted); margin:12px 0 6px}
 
   <section id="adminPanel" class="admin-panel hidden">
     <div class="row" style="justify-content:space-between">
-      <h2>🛡 절대자 개발자 센터 · 접수된 신고 목록 (<span id="reportCount">0</span>)</h2>
+      <h2>🛡️ 절대자 개발자 센터 · 접수된 신고 목록 (<span id="reportCount">0</span>)</h2>
       <button class="ghost" id="clearResolvedBtn">처리 완료 내역 정리</button>
     </div>
-    <div class="notice">유해한 방이나 채팅이 신고되면 이곳에 표시됩니다. 절대자 폭파로 방을 즉시 종료할 수 있습니다.</div>
+    <div class="notice">다른 사용자들이 접수한 신고가 이곳에 모입니다. 확인 후 유해한 방을 폭파하거나 처리 완료로 표시하세요.</div>
     <div id="reportList" class="report-list">
       <div class="empty">아직 접수된 신고가 없습니다.</div>
     </div>
@@ -244,6 +248,16 @@ label{display:block; font-size:12px; color:var(--muted); margin:12px 0 6px}
       <input id="newTitle" maxlength="48" placeholder="예: 올해는 분명 좋은 일이 생길 거야">
       <label for="hostName">방장 닉네임</label>
       <input id="hostName" maxlength="20" placeholder="닉네임 (미입력 시 상단 닉네임 사용)">
+      <div class="two-col">
+        <div>
+          <label for="roomCode">비밀방 입장 코드 (선택)</label>
+          <input id="roomCode" maxlength="24" placeholder="비워두면 공개방">
+        </div>
+        <div>
+          <label for="maxMembers">최대 인원 (선택, 2~200)</label>
+          <input id="maxMembers" type="number" min="2" max="200" placeholder="비워두면 제한 없음">
+        </div>
+      </div>
       <label for="songName">곡 제목 · 아티스트</label>
       <input id="songName" maxlength="100" placeholder="곡 제목 — 아티스트">
       <label for="songUrl">유튜브 퍼가기 코드 (&lt;iframe...&gt;), 링크 또는 MP3 주소</label>
@@ -260,7 +274,10 @@ label{display:block; font-size:12px; color:var(--muted); margin:12px 0 6px}
   <section id="party" class="panel hidden" style="max-width:850px; margin:0 auto">
     <div class="room-head">
       <div>
-        <div class="eyebrow">YOU ARE IN THE PARTY · <span id="partyMemberCount">1</span>명 참여 중</div>
+        <div class="eyebrow">
+          YOU ARE IN THE PARTY · <span id="partyMemberCount">1</span><span id="partyMaxQuota"></span>명 참여 중
+          <span id="partyCodeBadge" class="meta-pill secret hidden" style="margin-left:6px"></span>
+        </div>
         <h2 id="partyTitle" style="font-size:23px; margin:8px 0"></h2>
         <div class="notice" id="partyDesc"></div>
       </div>
@@ -294,6 +311,7 @@ label{display:block; font-size:12px; color:var(--muted); margin:12px 0 6px}
 
     <div id="hostPanel" class="host-box hidden">
       <h3>👑 방장 전용 제어</h3>
+      <div id="hostRoomInfo" class="notice" style="margin-bottom:8px"></div>
       <label for="editSongName" style="margin-top:4px">새 곡 제목 · 아티스트</label>
       <input id="editSongName" maxlength="100" placeholder="변경할 곡 제목 — 아티스트">
       <label for="editSongUrl">새 유튜브 퍼가기 코드 (&lt;iframe...&gt;), 링크 또는 MP3 주소</label>
@@ -325,9 +343,9 @@ label{display:block; font-size:12px; color:var(--muted); margin:12px 0 6px}
       <div>
         <h2>참여 안내</h2>
         <div class="notice">
-          • 유튜브 <strong>공유 → 퍼가기</strong>로 복사한 <code>&lt;iframe ...&gt;</code> 코드를 그대로 붙여넣어도 됩니다.<br><br>
+          • 비밀방은 방장에게 전달받은 <strong>입장 코드</strong>를 입력해야 들어갈 수 있습니다.<br><br>
+          • 최대 인원이 정해진 방은 정원이 차면 새 입장이 제한됩니다.<br><br>
           • 자정 시각이 되면 자동으로 재생을 시작하며, 음소거로 시작된 경우 <strong>소리 켜기</strong>를 눌러주세요.<br><br>
-          • 자정이 지난 뒤 입장해도 경과 시간만큼 건너뛰어 동기화됩니다.<br><br>
           • 유해한 방이나 채팅을 발견하면 <strong>신고</strong> 버튼을 눌러 개발자에게 전달할 수 있습니다.
         </div>
       </div>
@@ -352,7 +370,7 @@ const firebaseConfig = {
 };
 
 // 원하는 개발자 암호로 변경해서 사용하세요.
-const DEV_PASSCODE = '#rabbit2010';
+const DEV_PASSCODE = 'admin2027';
 
 const TARGET_TIME_ISO = '2027-01-01T00:00:00+09:00';
 let targetTimestamp = new Date(TARGET_TIME_ISO).getTime();
@@ -366,6 +384,8 @@ let isSupremeAdmin = false;
 let roomMembers = {};
 let latestRooms = [];
 let latestReports = [];
+let latestRoomMsgs = [];
+let lobbyRenderTimer = null;
 const lobbyOnlineCounts = new Map();
 const lobbyMemberUnsubs = new Map();
 
@@ -373,6 +393,14 @@ const $ = id => document.getElementById(id);
 const escapeHtml = s => String(s ?? "").replace(/[&<>"']/g, c => ({
   '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
 }[c]));
+
+function scheduleLobbyRender() {
+  if (currentRoom || lobbyRenderTimer) return;
+  lobbyRenderTimer = setTimeout(() => {
+    lobbyRenderTimer = null;
+    if (!currentRoom) renderRooms(latestRooms);
+  }, 180);
+}
 
 function getNickname() {
   const raw = ($('globalNick').value || sessionStorage.getItem('nyos-name') || '').trim().slice(0, 20);
@@ -419,12 +447,12 @@ function syncAdminUI() {
   $('modePill').classList.toggle('admin', isSupremeAdmin);
   if (isSupremeAdmin) {
     $('modePill').textContent = '👑 절대자 개발자 모드';
-    $('devStatusText').textContent = '활성화됨 · 모든 방 폭파 및 신고함 열람 가능';
+    $('devStatusText').textContent = '활성화됨 · 신고함 열람 및 절대자 방 폭파 가능';
     $('devToggleBtn').textContent = '해제';
     listenReports();
   } else {
     $('modePill').textContent = configured ? '✦ 12.31 — 00:00' : '✦ DEMO MODE';
-    $('devStatusText').textContent = '암호 입력 시 절대자 방 폭파 및 신고함 열람 가능';
+    $('devStatusText').textContent = '암호 입력 시 신고함 열람 및 절대자 방 폭파 가능';
     $('devToggleBtn').textContent = '접속';
     if (unsubReports) { unsubReports(); unsubReports = null; }
   }
@@ -450,7 +478,7 @@ function toggleDeveloperMode() {
   sessionStorage.setItem('nyos-dev-auth', '1');
   $('devPassInput').value = '';
   syncAdminUI();
-  alert('개발자 모드가 활성화되었습니다. 이제 모든 방을 폭파하고 신고를 확인할 수 있습니다.');
+  alert('개발자 모드가 활성화되었습니다. 신고함 확인과 절대자 방 폭파가 가능합니다.');
 }
 
 $('devToggleBtn').onclick = toggleDeveloperMode;
@@ -611,6 +639,7 @@ function triggerScheduledPlayback() {
   }
 }
 
+let lastClockSecond = -1;
 function updateClock() {
   const now = Date.now();
   const diff = targetTimestamp - now;
@@ -624,7 +653,9 @@ function updateClock() {
       triggerScheduledPlayback();
     }
   }
-  if (!currentRoom && latestRooms.length > 0) {
+  const secBucket = Math.floor(now / 1000);
+  if (!currentRoom && latestRooms.length > 0 && secBucket !== lastClockSecond) {
+    lastClockSecond = secBucket;
     renderRooms(latestRooms);
   }
 }
@@ -639,6 +670,8 @@ const demoRooms = [
     songName: '행운을 빌어요 — 페퍼톤스 (데모)',
     songUrl: '',
     description: '2027년 첫 순간, 다 같이 설레는 마음으로 카운트다운해요!',
+    accessCode: '',
+    maxMembers: null,
     memberCount: 2,
     active: true,
     owner: uid,
@@ -660,13 +693,15 @@ const demoMembers = {
   }
 };
 let demoReports = [];
-let latestRoomMsgs = [];
 
 function isHostOfRoom(room) {
   if (!room) return false;
-  if (isSupremeAdmin) return true;
   if (room.owner && room.owner === uid) return true;
   return sessionStorage.getItem('nyos-host-' + room.id) === '1';
+}
+
+function canExplodeRoom(room) {
+  return Boolean(room) && (isSupremeAdmin || isHostOfRoom(room));
 }
 
 function cleanupLobbyMemberListeners() {
@@ -691,7 +726,7 @@ function syncLobbyMemberListeners(rooms) {
         collection(db, 'rooms', room.id, 'members'),
         snap => {
           lobbyOnlineCounts.set(room.id, snap.size);
-          renderRooms(latestRooms);
+          scheduleLobbyRender();
         },
         () => {}
       );
@@ -725,6 +760,9 @@ function renderRooms(rooms) {
     const ytParsed = parseYouTubeInput(r.songUrl);
     const mediaBadge = ytParsed ? ' · ▶ YouTube' : (r.songUrl ? ' · ♫ 음원' : '');
     const onlineCount = getOnlineCountForRoom(r);
+    const maxCap = Number(r.maxMembers) > 0 ? Number(r.maxMembers) : null;
+    const isFull = maxCap !== null && onlineCount >= maxCap;
+    const isSecret = Boolean(String(r.accessCode || '').trim());
     const ageText = formatAgeText(r.createdAt);
     return `
       <article class="room">
@@ -732,15 +770,17 @@ function renderRooms(rooms) {
           <span class="tag ${isLive ? 'live' : ''}">${isLive ? '● 재생 중' : '● 모집 중'}</span>
           <span class="sub">방장 ${escapeHtml(r.host)}${mediaBadge}</span>
         </div>
-        <h3>${escapeHtml(r.title)}</h3>
+        <h3>${isSecret ? '🔒 ' : ''}${escapeHtml(r.title)}</h3>
         <p>♫ ${escapeHtml(r.songName)}</p>
         <p style="margin-top:5px">${escapeHtml(r.description || '함께 새해를 맞이해요.')}</p>
         <div class="room-meta-line">
-          <span class="meta-pill online">온라인 ${onlineCount}명</span>
+          <span class="meta-pill online ${isFull ? 'full' : ''}">온라인 ${onlineCount}${maxCap ? ` / ${maxCap}명` : '명'}</span>
+          ${isSecret ? '<span class="meta-pill secret">🔒 코드 필요</span>' : '<span class="meta-pill">공개방</span>'}
+          ${isFull ? '<span class="meta-pill full">정원 마감</span>' : ''}
           <span class="meta-pill">${escapeHtml(ageText)}</span>
         </div>
         <div class="room-actions ${isSupremeAdmin ? 'admin-extra' : ''}">
-          <button data-enter="${escapeHtml(r.id)}">이 방에 입장하기</button>
+          <button data-enter="${escapeHtml(r.id)}">${isSecret ? '🔒 코드 입력 후 입장' : '이 방에 입장하기'}</button>
           <button class="danger-btn" data-report-room="${escapeHtml(r.id)}" data-report-title="${escapeHtml(r.title)}">🚨 신고</button>
           ${isSupremeAdmin ? `<button class="danger-btn" data-admin-boom="${escapeHtml(r.id)}" data-admin-title="${escapeHtml(r.title)}">💣 폭파</button>` : ''}
         </div>
@@ -819,8 +859,8 @@ async function submitReport({ type, roomId, roomTitle, targetSummary }) {
   if (!configured) {
     demoReports.unshift({ id: 'rep-' + Date.now(), ...reportPayload });
     latestReports = demoReports;
-    renderReports();
-    alert('신고가 접수되었습니다! 개발자 암호를 입력하면 신고함에서 확인할 수 있습니다.');
+    if (isSupremeAdmin) renderReports();
+    alert('신고가 접수되었습니다! 개발자 암호를 입력한 관리자 신고함에서 확인할 수 있습니다.');
     return;
   }
 
@@ -1012,8 +1052,13 @@ $('testMidnightBtn').onclick = () => {
 };
 
 $('createBtn').onclick = async () => {
+  if ($('createBtn').disabled) return;
   const title = $('newTitle').value.trim();
   const host = ($('hostName').value.trim() || getNickname()).slice(0, 20);
+  const accessCode = $('roomCode').value.trim().slice(0, 24);
+  const rawMax = $('maxMembers').value.trim();
+  const parsedMax = rawMax ? parseInt(rawMax, 10) : null;
+  const maxMembers = parsedMax && !Number.isNaN(parsedMax) && parsedMax >= 2 ? Math.min(200, parsedMax) : null;
   const songName = $('songName').value.trim();
   const songUrl = $('songUrl').value.trim();
   const description = $('roomDesc').value.trim();
@@ -1022,40 +1067,76 @@ $('createBtn').onclick = async () => {
     setStatus('createStatus', '방 제목, 닉네임, 곡 제목을 입력해주세요.', true);
     return;
   }
-
-  applyNickname(host);
-
-  if (!configured) {
-    const newId = 'demo-' + Date.now();
-    demoRooms.unshift({
-      id: newId, title, host, songName, songUrl, description,
-      memberCount: 1, active: true, owner: uid, kickedUids: [], startsAt: targetTimestamp,
-      createdAt: Date.now()
-    });
-    demoMessages[newId] = [{ sys: true, text: `'${title}' 파티가 열렸습니다!` }];
-    demoMembers[newId] = { [uid]: { name: host } };
-    sessionStorage.setItem('nyos-host-' + newId, '1');
-    latestRooms = demoRooms;
-    renderRooms(demoRooms);
-    enterRoom(newId);
+  if (rawMax && !maxMembers) {
+    setStatus('createStatus', '최대 인원은 2명 이상으로 입력해주세요.', true);
     return;
   }
 
-  const { collection, addDoc, serverTimestamp } = window.FB;
+  applyNickname(host);
+  $('createBtn').disabled = true;
+
   try {
+    if (!configured) {
+      const newId = 'demo-' + Date.now();
+      demoRooms.unshift({
+        id: newId, title, host, songName, songUrl, description,
+        accessCode, maxMembers,
+        memberCount: 1, active: true, owner: uid, kickedUids: [], startsAt: targetTimestamp,
+        createdAt: Date.now()
+      });
+      demoMessages[newId] = [{ sys: true, text: `'${title}' 파티가 열렸습니다!` }];
+      demoMembers[newId] = { [uid]: { name: host } };
+      sessionStorage.setItem('nyos-host-' + newId, '1');
+      if (accessCode) sessionStorage.setItem('nyos-code-' + newId, accessCode);
+      latestRooms = demoRooms;
+      renderRooms(demoRooms);
+      enterRoom(newId);
+      return;
+    }
+
+    const { collection, addDoc, serverTimestamp } = window.FB;
     const ref = await addDoc(collection(db, 'rooms'), {
       title, host, songName, songUrl, description,
+      accessCode, maxMembers,
       owner: uid, kickedUids: [], createdAt: serverTimestamp(), active: true,
       memberCount: 0, startsAt: targetTimestamp
     });
     sessionStorage.setItem('nyos-host-' + ref.id, '1');
+    if (accessCode) sessionStorage.setItem('nyos-code-' + ref.id, accessCode);
     history.pushState({}, '', `?room=${ref.id}`);
     enterRoom(ref.id);
   } catch (e) {
     setStatus('createStatus', '방 생성에 실패했어요. 권한을 확인해주세요.', true);
     console.error(e);
+  } finally {
+    $('createBtn').disabled = false;
   }
 };
+
+function verifyAccessAndCapacity(room, id) {
+  const bypass = isSupremeAdmin || isHostOfRoom(room);
+  const requiredCode = String(room.accessCode || '').trim();
+  if (requiredCode && !bypass) {
+    const savedCode = sessionStorage.getItem('nyos-code-' + id) || '';
+    const entered = savedCode === requiredCode
+      ? savedCode
+      : (prompt(`'${room.title}'은 비밀방입니다. 방장에게 공유받은 입장 코드를 입력하세요:`) ?? '');
+    if (entered.trim() !== requiredCode) {
+      alert('입장 코드가 일치하지 않습니다.');
+      return false;
+    }
+    sessionStorage.setItem('nyos-code-' + id, entered.trim());
+  }
+
+  const maxCap = Number(room.maxMembers) > 0 ? Number(room.maxMembers) : null;
+  const currentOnline = getOnlineCountForRoom({ id, ...room });
+  const alreadyInside = Boolean(roomMembers && roomMembers[uid]);
+  if (maxCap !== null && !bypass && !alreadyInside && currentOnline >= maxCap) {
+    alert(`이 방은 최대 ${maxCap}명까지 입장할 수 있습니다. 현재 정원이 가득 찼습니다.`);
+    return false;
+  }
+  return true;
+}
 
 async function enterRoom(id) {
   resetMediaState();
@@ -1071,6 +1152,8 @@ async function enterRoom(id) {
       alert('이 방에서 강퇴되어 입장할 수 없습니다.');
       return;
     }
+    if (!verifyAccessAndCapacity(found, found.id)) return;
+
     currentRoom = { ...found };
     demoMembers[currentRoom.id] = demoMembers[currentRoom.id] || {};
     demoMembers[currentRoom.id][uid] = { name: getNickname() };
@@ -1080,7 +1163,7 @@ async function enterRoom(id) {
     return;
   }
 
-  const { doc, getDoc, setDoc, updateDoc, increment, collection, query, orderBy, onSnapshot } = window.FB;
+  const { doc, getDoc, getDocs, setDoc, updateDoc, increment, collection, query, orderBy, onSnapshot } = window.FB;
   const snap = await getDoc(doc(db, 'rooms', id));
   if (!snap.exists() || snap.data().active === false) {
     alert('존재하지 않거나 종료된 파티입니다.');
@@ -1091,6 +1174,15 @@ async function enterRoom(id) {
   const roomData = snap.data();
   if (Array.isArray(roomData.kickedUids) && roomData.kickedUids.includes(uid) && !isSupremeAdmin) {
     alert('이 방에서 강퇴되어 입장할 수 없습니다.');
+    history.pushState({}, '', location.pathname);
+    return;
+  }
+
+  const liveMemberSnap = await getDocs(collection(db, 'rooms', id, 'members')).catch(() => null);
+  if (liveMemberSnap) {
+    lobbyOnlineCounts.set(id, liveMemberSnap.size);
+  }
+  if (!verifyAccessAndCapacity(roomData, id)) {
     history.pushState({}, '', location.pathname);
     return;
   }
@@ -1116,7 +1208,7 @@ async function enterRoom(id) {
 
     const latest = { id, ...d.data() };
 
-    if (Array.isArray(latest.kickedUids) && latest.kickedUids.includes(uid) && !isHostOfRoom(latest)) {
+    if (Array.isArray(latest.kickedUids) && latest.kickedUids.includes(uid) && !isHostOfRoom(latest) && !isSupremeAdmin) {
       alert('방장에 의해 파티에서 내보내졌습니다.');
       leaveRoom(true);
       return;
@@ -1124,7 +1216,7 @@ async function enterRoom(id) {
 
     const songChanged = latest.songName !== currentRoom.songName || latest.songUrl !== currentRoom.songUrl;
     currentRoom = latest;
-    $('partyMemberCount').textContent = Math.max(1, latest.memberCount || 1);
+    updatePartyCapacityAndCodeUI(latest);
     $('partySong').textContent = '♫ ' + latest.songName;
 
     if (songChanged) {
@@ -1143,7 +1235,7 @@ async function enterRoom(id) {
     const nextMap = {};
     mSnap.forEach(m => { nextMap[m.id] = m.data(); });
     roomMembers = nextMap;
-    $('partyMemberCount').textContent = Math.max(1, Object.keys(roomMembers).length || currentRoom?.memberCount || 1);
+    updatePartyCapacityAndCodeUI(currentRoom);
     renderHostMembers();
   });
 
@@ -1154,15 +1246,34 @@ async function enterRoom(id) {
   );
 }
 
+function updatePartyCapacityAndCodeUI(room) {
+  if (!room) return;
+  const count = Math.max(1, Object.keys(roomMembers || {}).length || room.memberCount || 1);
+  const maxCap = Number(room.maxMembers) > 0 ? Number(room.maxMembers) : null;
+  $('partyMemberCount').textContent = count;
+  $('partyMaxQuota').textContent = maxCap ? ` / ${maxCap}` : '';
+
+  const code = String(room.accessCode || '').trim();
+  if (code && (isHostOfRoom(room) || isSupremeAdmin)) {
+    $('partyCodeBadge').textContent = `🔒 입장 코드: ${code}`;
+    $('partyCodeBadge').classList.remove('hidden');
+  } else if (code) {
+    $('partyCodeBadge').textContent = '🔒 비밀방';
+    $('partyCodeBadge').classList.remove('hidden');
+  } else {
+    $('partyCodeBadge').classList.add('hidden');
+  }
+}
+
 async function explodeRoomById(targetId, targetTitle = '') {
   if (!targetId) return;
-  const canBoom = isSupremeAdmin || (currentRoom && currentRoom.id === targetId && isHostOfRoom(currentRoom));
-  if (!canBoom) return;
+  const isInsideTarget = currentRoom && currentRoom.id === targetId;
+  const targetObj = isInsideTarget ? currentRoom : latestRooms.find(r => r.id === targetId);
+  if (!canExplodeRoom(targetObj)) return;
 
   const ok = confirm(`'${targetTitle || targetId}' 파티를 폭파할까요? 참여 중인 모든 사람이 즉시 로비로 이동하며 방이 종료됩니다.`);
   if (!ok) return;
 
-  const isInsideTarget = currentRoom && currentRoom.id === targetId;
   if (isInsideTarget) isExplodingRoom = true;
 
   if (!configured) {
@@ -1171,6 +1282,7 @@ async function explodeRoomById(targetId, targetTitle = '') {
     delete demoMessages[targetId];
     delete demoMembers[targetId];
     sessionStorage.removeItem('nyos-host-' + targetId);
+    sessionStorage.removeItem('nyos-code-' + targetId);
     latestRooms = demoRooms;
     if (isInsideTarget) {
       await leaveRoom(true);
@@ -1185,6 +1297,7 @@ async function explodeRoomById(targetId, targetTitle = '') {
   try {
     await deleteDoc(doc(db, 'rooms', targetId));
     sessionStorage.removeItem('nyos-host-' + targetId);
+    sessionStorage.removeItem('nyos-code-' + targetId);
     if (isInsideTarget) {
       await leaveRoom(true);
     }
@@ -1238,7 +1351,7 @@ function showPartyUI(room) {
   $('partySong').textContent = '♫ ' + room.songName;
   $('partyHost').textContent = '방장: ' + room.host;
   $('partyDesc').textContent = room.description || '';
-  $('partyMemberCount').textContent = Math.max(1, room.memberCount || 1);
+  updatePartyCapacityAndCodeUI(room);
   $('manualPlayBtn').classList.add('hidden');
   $('unmuteBtn').classList.add('hidden');
 
@@ -1249,10 +1362,14 @@ function showPartyUI(room) {
 
 function syncHostPanelVisibility() {
   const isHost = isHostOfRoom(currentRoom);
+  const showBoom = canExplodeRoom(currentRoom);
   $('hostPanel').classList.toggle('hidden', !isHost);
-  $('explodeBtn').classList.toggle('hidden', !isHost);
+  $('explodeBtn').classList.toggle('hidden', !showBoom);
   $('explodeBtn').textContent = isSupremeAdmin ? '💣 절대자 폭파' : '💣 방 폭파';
   if (isHost && currentRoom) {
+    const codeText = String(currentRoom.accessCode || '').trim();
+    const maxText = Number(currentRoom.maxMembers) > 0 ? `${currentRoom.maxMembers}명` : '제한 없음';
+    $('hostRoomInfo').textContent = `공유용 입장 코드: ${codeText || '없음(공개방)'} · 최대 인원: ${maxText}`;
     if (document.activeElement !== $('editSongName')) $('editSongName').value = currentRoom.songName || '';
     if (document.activeElement !== $('editSongUrl')) $('editSongUrl').value = currentRoom.songUrl || '';
   }
@@ -1430,24 +1547,29 @@ setInterval(() => {
 }, 150);
 
 async function sendChat() {
-  if (!currentRoom) return;
+  if (!currentRoom || $('sendBtn').disabled) return;
   const text = $('chatInput').value.trim();
   if (!text || text.length > 300) return;
 
   const name = getNickname();
   $('chatInput').value = '';
+  $('sendBtn').disabled = true;
 
-  if (!configured) {
-    demoMessages[currentRoom.id] = demoMessages[currentRoom.id] || [];
-    demoMessages[currentRoom.id].push({ name, text });
-    renderMessages(demoMessages[currentRoom.id]);
-    return;
+  try {
+    if (!configured) {
+      demoMessages[currentRoom.id] = demoMessages[currentRoom.id] || [];
+      demoMessages[currentRoom.id].push({ name, text });
+      renderMessages(demoMessages[currentRoom.id]);
+      return;
+    }
+
+    const { collection, addDoc, serverTimestamp } = window.FB;
+    await addDoc(collection(db, 'rooms', currentRoom.id, 'messages'), {
+      name, text, uid, createdAt: serverTimestamp()
+    });
+  } finally {
+    $('sendBtn').disabled = false;
   }
-
-  const { collection, addDoc, serverTimestamp } = window.FB;
-  await addDoc(collection(db, 'rooms', currentRoom.id, 'messages'), {
-    name, text, uid, createdAt: serverTimestamp()
-  });
 }
 
 $('sendBtn').onclick = sendChat;
