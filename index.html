@@ -54,19 +54,29 @@ button:disabled{opacity:.45; cursor:not-allowed}
   background:#2d254f; border:1px solid #554787; color:#dfd6ff; font-size:12px;
   display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;
 }
-.grid{display:grid; grid-template-columns:1.1fr .9fr; gap:16px}
+.grid{display:grid; grid-template-columns:1.1fr .9fr; gap:16px; align-items:start}
 .panel{
   background:linear-gradient(145deg,#211d3b,#19162e);
   border:1px solid var(--line); border-radius:20px; padding:20px;
   box-shadow:0 18px 55px #07061155;
 }
 .panel h2{font-size:17px; margin:0 0 14px}
-.rooms{display:grid; gap:10px}
+.search-input{margin-bottom:12px}
+.rooms{
+  display:grid; gap:10px;
+  max-height:460px; overflow-y:auto; padding-right:4px;
+}
 .room{padding:14px; border-radius:14px; background:#282342; border:1px solid #393354; transition:border-color .15s}
 .room:hover{border-color:#695da0}
-.roomtop{display:flex; justify-content:space-between; gap:8px; align-items:center}
+.roomtop{display:flex; justify-content:space-between; gap:8px; align-items:center; flex-wrap:wrap}
 .room h3{font-size:15px; margin:9px 0 5px}
 .room p{margin:0; color:var(--muted); font-size:12px; line-height:1.45}
+.room-meta-line{display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; font-size:11px; color:var(--muted)}
+.meta-pill{
+  padding:2px 8px; border-radius:99px;
+  background:#1c1831; border:1px solid #3c355c;
+}
+.meta-pill.online{color:var(--accent); border-color:#5b4f8c}
 .tag{font-size:11px; color:var(--green)}
 .tag.live{color:var(--pink)}
 .row{display:flex; gap:8px; align-items:center}
@@ -154,10 +164,16 @@ label{display:block; font-size:12px; color:var(--muted); margin:12px 0 6px}
 
   <main id="lobby" class="grid">
     <section class="panel">
-      <div class="row" style="justify-content:space-between; margin-bottom:14px">
+      <div class="row" style="justify-content:space-between; margin-bottom:12px">
         <h2 style="margin:0">열려 있는 파티</h2>
         <button class="secondary" id="refreshBtn" style="padding:7px 12px; font-size:12px">새로고침</button>
       </div>
+      <input
+        id="roomSearch"
+        class="search-input"
+        type="search"
+        placeholder="방 제목, 방장, 곡 제목으로 검색..."
+      >
       <div id="roomList" class="rooms"><div class="empty">파티 목록을 불러오는 중...</div></div>
     </section>
 
@@ -276,6 +292,9 @@ let db = null, auth = null, unsubRooms = null, unsubMsgs = null, unsubRoomDoc = 
 let currentRoom = null, uid = 'local-' + Math.random().toString(36).slice(2, 8);
 let ready = false, hasStartedPlayback = false;
 let roomMembers = {};
+let latestRooms = [];
+const lobbyOnlineCounts = new Map();
+const lobbyMemberUnsubs = new Map();
 
 const $ = id => document.getElementById(id);
 const escapeHtml = s => String(s ?? "").replace(/[&<>"']/g, c => ({
@@ -311,6 +330,19 @@ $('globalNick').onkeydown = e => { if (e.key === 'Enter') applyNickname($('globa
 $('globalNick').oninput = () => {
   $('activeNickBadge').textContent = $('globalNick').value.trim().slice(0, 20) || '익명';
 };
+
+function formatAgeText(createdAt) {
+  const createdMs = typeof createdAt === 'number'
+    ? createdAt
+    : (createdAt && typeof createdAt.toMillis === 'function' ? createdAt.toMillis() : null);
+  if (!createdMs) return '방금 전';
+  const diffSec = Math.max(0, Math.floor((Date.now() - createdMs) / 1000));
+  if (diffSec < 60) return '방금 전';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}분 전`;
+  const diffHour = Math.floor(diffMin / 60);
+  return `${diffHour}시간 전`;
+}
 
 function parseYouTubeInput(input) {
   const raw = String(input || '').trim();
@@ -413,14 +445,58 @@ function formatRemaining(ms) {
   return [h, m, s].map(n => String(n).padStart(2, '0')).join(':');
 }
 
+function triggerScheduledPlayback() {
+  if (!currentRoom || hasStartedPlayback) return;
+  const startsAt = currentRoom.startsAt || targetTimestamp;
+  const elapsedSec = Math.max(0, Math.floor((Date.now() - startsAt) / 1000));
+  const ytParsed = parseYouTubeInput(currentRoom.songUrl);
+
+  hasStartedPlayback = true;
+  if (ytParsed) {
+    const startAt = (ytParsed.startSec || 0) + elapsedSec;
+    renderYouTubeIframe(ytParsed.videoId, { autoplay: true, mute: true, start: startAt });
+    setTimeout(() => {
+      postYouTubeCommand('playVideo');
+    }, 350);
+    $('unmuteBtn').classList.remove('hidden');
+    $('manualPlayBtn').classList.remove('hidden');
+    setStatus('musicStatus', '자정 재생이 시작되었습니다. 소리를 들으려면 [소리 켜기]를 눌러주세요.');
+    return;
+  }
+
+  if (currentRoom.songUrl) {
+    audio.src = currentRoom.songUrl;
+    audio.currentTime = elapsedSec;
+    audio.muted = false;
+    audio.play().then(() => {
+      setStatus('musicStatus', '새해 첫곡이 재생 중입니다!');
+    }).catch(() => {
+      audio.muted = true;
+      audio.play().catch(() => {});
+      $('unmuteBtn').classList.remove('hidden');
+      $('manualPlayBtn').classList.remove('hidden');
+      setStatus('musicStatus', '브라우저 정책으로 음소거 재생 중입니다. [소리 켜기]를 눌러주세요.');
+    });
+  } else {
+    setStatus('musicStatus', '새해가 시작되었습니다! 함께 축하해 주세요.');
+  }
+}
+
 function updateClock() {
-  const diff = targetTimestamp - Date.now();
+  const now = Date.now();
+  const diff = targetTimestamp - now;
   const text = diff <= 0 ? 'HAPPY NEW YEAR ✦' : formatRemaining(diff);
   $('mainClock').textContent = diff <= 0 ? '2027 ✦' : text;
   $('partyClock').textContent = text;
   if (diff <= 0) {
     $('clockSub').textContent = '2027년 새해가 밝았어요!';
     $('partyClockSub').textContent = '새해 첫곡과 함께하는 순간';
+    if (currentRoom && !hasStartedPlayback) {
+      triggerScheduledPlayback();
+    }
+  }
+  if (!currentRoom && latestRooms.length > 0) {
+    renderRooms(latestRooms);
   }
 }
 setInterval(updateClock, 250);
@@ -438,7 +514,8 @@ const demoRooms = [
     active: true,
     owner: uid,
     kickedUids: [],
-    startsAt: targetTimestamp
+    startsAt: targetTimestamp,
+    createdAt: Date.now() - 180000
   }
 ];
 const demoMessages = {
@@ -460,30 +537,91 @@ function isHostOfRoom(room) {
   return sessionStorage.getItem('nyos-host-' + room.id) === '1';
 }
 
+function cleanupLobbyMemberListeners() {
+  lobbyMemberUnsubs.forEach(unsub => unsub());
+  lobbyMemberUnsubs.clear();
+}
+
+function syncLobbyMemberListeners(rooms) {
+  if (!configured) return;
+  const activeIds = new Set(rooms.map(r => r.id));
+  lobbyMemberUnsubs.forEach((unsub, roomId) => {
+    if (!activeIds.has(roomId)) {
+      unsub();
+      lobbyMemberUnsubs.delete(roomId);
+      lobbyOnlineCounts.delete(roomId);
+    }
+  });
+  const { collection, onSnapshot } = window.FB;
+  rooms.forEach(room => {
+    if (!lobbyMemberUnsubs.has(room.id)) {
+      const unsub = onSnapshot(
+        collection(db, 'rooms', room.id, 'members'),
+        snap => {
+          lobbyOnlineCounts.set(room.id, snap.size);
+          renderRooms(latestRooms);
+        },
+        () => {}
+      );
+      lobbyMemberUnsubs.set(room.id, unsub);
+    }
+  });
+}
+
+function getOnlineCountForRoom(room) {
+  if (!configured) {
+    return Object.keys(demoMembers[room.id] || {}).length || Math.max(1, room.memberCount || 1);
+  }
+  if (lobbyOnlineCounts.has(room.id)) {
+    return lobbyOnlineCounts.get(room.id);
+  }
+  return Math.max(0, room.memberCount || 0);
+}
+
 function renderRooms(rooms) {
   const now = Date.now();
-  $('roomList').innerHTML = rooms.length ? rooms.map(r => {
+  const keyword = ($('roomSearch').value || '').trim().toLowerCase();
+  const filtered = keyword
+    ? rooms.filter(r => {
+        const hay = `${r.title || ''} ${r.host || ''} ${r.songName || ''} ${r.description || ''} ${r.id || ''}`.toLowerCase();
+        return hay.includes(keyword);
+      })
+    : rooms;
+
+  $('roomList').innerHTML = filtered.length ? filtered.map(r => {
     const isLive = now >= (r.startsAt || targetTimestamp);
     const ytParsed = parseYouTubeInput(r.songUrl);
     const mediaBadge = ytParsed ? ' · ▶ YouTube' : (r.songUrl ? ' · ♫ 음원' : '');
+    const onlineCount = getOnlineCountForRoom(r);
+    const ageText = formatAgeText(r.createdAt);
     return `
       <article class="room">
         <div class="roomtop">
           <span class="tag ${isLive ? 'live' : ''}">${isLive ? '● 재생 중' : '● 모집 중'}</span>
-          <span class="sub">${Math.max(1, r.memberCount || 1)}명 참여${mediaBadge}</span>
+          <span class="sub">방장 ${escapeHtml(r.host)}${mediaBadge}</span>
         </div>
         <h3>${escapeHtml(r.title)}</h3>
         <p>♫ ${escapeHtml(r.songName)}</p>
         <p style="margin-top:5px">${escapeHtml(r.description || '함께 새해를 맞이해요.')}</p>
+        <div class="room-meta-line">
+          <span class="meta-pill online">온라인 ${onlineCount}명</span>
+          <span class="meta-pill">${escapeHtml(ageText)}</span>
+        </div>
         <button data-enter="${escapeHtml(r.id)}">이 방에 입장하기</button>
       </article>
     `;
-  }).join('') : '<div class="empty">아직 열린 파티가 없어요. 첫 번째 방을 만들어보세요!</div>';
+  }).join('') : (
+    keyword
+      ? '<div class="empty">검색 조건에 맞는 파티가 없어요.</div>'
+      : '<div class="empty">아직 열린 파티가 없어요. 첫 번째 방을 만들어보세요!</div>'
+  );
 
   document.querySelectorAll('[data-enter]').forEach(b => {
     b.onclick = () => enterRoom(b.dataset.enter);
   });
 }
+
+$('roomSearch').oninput = () => renderRooms(latestRooms);
 
 function renderMessages(msgs) {
   $('chatMessages').innerHTML = msgs.slice(-100).map(m =>
@@ -522,6 +660,7 @@ async function init() {
   if (!configured) {
     $('demoBanner').classList.remove('hidden');
     $('modePill').textContent = '✦ DEMO MODE';
+    latestRooms = demoRooms;
     renderRooms(demoRooms);
     const id = new URLSearchParams(location.search).get('room');
     if (id) enterRoom(id);
@@ -531,7 +670,7 @@ async function init() {
   try {
     const [
       { initializeApp },
-      { getFirestore, collection, query, orderBy, onSnapshot, addDoc, doc, getDoc, setDoc, updateDoc, arrayUnion, increment, serverTimestamp, limit },
+      { getFirestore, collection, query, orderBy, onSnapshot, addDoc, doc, getDoc, setDoc, deleteDoc, updateDoc, arrayUnion, increment, serverTimestamp, limit },
       { getAuth, signInAnonymously, onAuthStateChanged }
     ] = await Promise.all([
       import('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js'),
@@ -541,7 +680,7 @@ async function init() {
     const app = initializeApp(firebaseConfig);
     db = getFirestore(app);
     auth = getAuth(app);
-    window.FB = { collection, query, orderBy, onSnapshot, addDoc, doc, getDoc, setDoc, updateDoc, arrayUnion, increment, serverTimestamp, limit };
+    window.FB = { collection, query, orderBy, onSnapshot, addDoc, doc, getDoc, setDoc, deleteDoc, updateDoc, arrayUnion, increment, serverTimestamp, limit };
     await signInAnonymously(auth);
     onAuthStateChanged(auth, u => {
       if (u) {
@@ -558,13 +697,19 @@ async function init() {
 }
 
 function listenRooms() {
-  if (!configured) { renderRooms(demoRooms); return; }
+  if (!configured) {
+    latestRooms = demoRooms;
+    renderRooms(demoRooms);
+    return;
+  }
   const { collection, query, orderBy, onSnapshot, limit } = window.FB;
   if (unsubRooms) unsubRooms();
   unsubRooms = onSnapshot(
     query(collection(db, 'rooms'), orderBy('createdAt', 'desc'), limit(60)),
     snap => {
       const rooms = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(r => r.active !== false);
+      latestRooms = rooms;
+      syncLobbyMemberListeners(rooms);
       renderRooms(rooms);
     },
     e => console.error(e)
@@ -599,11 +744,13 @@ $('createBtn').onclick = async () => {
     const newId = 'demo-' + Date.now();
     demoRooms.unshift({
       id: newId, title, host, songName, songUrl, description,
-      memberCount: 1, active: true, owner: uid, kickedUids: [], startsAt: targetTimestamp
+      memberCount: 1, active: true, owner: uid, kickedUids: [], startsAt: targetTimestamp,
+      createdAt: Date.now()
     });
     demoMessages[newId] = [{ sys: true, text: `'${title}' 파티가 열렸습니다!` }];
     demoMembers[newId] = { [uid]: { name: host } };
     sessionStorage.setItem('nyos-host-' + newId, '1');
+    latestRooms = demoRooms;
     renderRooms(demoRooms);
     enterRoom(newId);
     return;
@@ -658,6 +805,7 @@ async function enterRoom(id) {
     return;
   }
 
+  cleanupLobbyMemberListeners();
   currentRoom = { id, ...roomData };
   await setDoc(doc(db, 'rooms', id, 'members', uid), {
     name: getNickname(),
@@ -698,6 +846,7 @@ async function enterRoom(id) {
     const nextMap = {};
     mSnap.forEach(m => { nextMap[m.id] = m.data(); });
     roomMembers = nextMap;
+    $('partyMemberCount').textContent = Math.max(1, Object.keys(roomMembers).length || currentRoom?.memberCount || 1);
     renderHostMembers();
   });
 
@@ -707,6 +856,33 @@ async function enterRoom(id) {
     s => renderMessages(s.docs.map(d => d.data()))
   );
 }
+
+async function leaveRoom(skipCountDec = false) {
+  const leavingRoom = currentRoom;
+  if (unsubRoomDoc) { unsubRoomDoc(); unsubRoomDoc = null; }
+  if (unsubMsgs) { unsubMsgs(); unsubMsgs = null; }
+  if (unsubMembers) { unsubMembers(); unsubMembers = null; }
+
+  if (leavingRoom && configured && uid) {
+    const { doc, deleteDoc, updateDoc, increment } = window.FB;
+    deleteDoc(doc(db, 'rooms', leavingRoom.id, 'members', uid)).catch(() => {});
+    if (!skipCountDec) {
+      updateDoc(doc(db, 'rooms', leavingRoom.id), { memberCount: increment(-1) }).catch(() => {});
+    }
+  } else if (leavingRoom && !configured && demoMembers[leavingRoom.id]) {
+    delete demoMembers[leavingRoom.id][uid];
+  }
+
+  currentRoom = null;
+  roomMembers = {};
+  resetMediaState();
+  $('party').classList.add('hidden');
+  $('lobby').classList.remove('hidden');
+  history.pushState({}, '', location.pathname);
+  listenRooms();
+}
+
+$('leaveBtn').onclick = () => leaveRoom(false);
 
 function showPartyUI(room) {
   $('lobby').classList.add('hidden');
@@ -771,6 +947,59 @@ function resetMediaState() {
   $('manualPlayBtn').classList.add('hidden');
 }
 
+$('readyBtn').onclick = () => {
+  ready = true;
+  $('readyBtn').textContent = '✓ 재생 준비 완료';
+  const ytParsed = currentRoom ? parseYouTubeInput(currentRoom.songUrl) : null;
+  if (ytParsed) {
+    postYouTubeCommand('playVideo');
+    postYouTubeCommand('mute');
+    $('unmuteBtn').classList.remove('hidden');
+    setStatus('musicStatus', '재생 준비 완료! 자정이 되면 자동으로 시작됩니다.');
+  } else if (currentRoom?.songUrl) {
+    audio.muted = true;
+    audio.play().then(() => {
+      audio.pause();
+      audio.currentTime = 0;
+      $('unmuteBtn').classList.remove('hidden');
+      setStatus('musicStatus', '오디오 재생 준비 완료! 자정이 되면 자동으로 시작됩니다.');
+    }).catch(() => {
+      $('manualPlayBtn').classList.remove('hidden');
+      setStatus('musicStatus', '준비 완료! 자정 이후 재생이 안 되면 [지금 재생]을 눌러주세요.');
+    });
+  } else {
+    setStatus('musicStatus', '준비 완료! 자정을 함께 기다려 주세요.');
+  }
+};
+
+$('unmuteBtn').onclick = () => {
+  const ytParsed = currentRoom ? parseYouTubeInput(currentRoom.songUrl) : null;
+  if (ytParsed) {
+    postYouTubeCommand('unMute');
+    postYouTubeCommand('setVolume', [100]);
+    postYouTubeCommand('playVideo');
+    setStatus('musicStatus', 'YouTube 소리를 켰습니다!');
+  } else {
+    audio.muted = false;
+    audio.play().catch(() => {});
+    setStatus('musicStatus', '오디오 소리를 켰습니다!');
+  }
+};
+
+$('manualPlayBtn').onclick = () => {
+  hasStartedPlayback = false;
+  triggerScheduledPlayback();
+};
+
+$('copyBtn').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(location.href);
+    setStatus('musicStatus', '방 링크가 복사되었습니다!');
+  } catch {
+    prompt('방 링크를 복사하세요:', location.href);
+  }
+};
+
 $('updateSongBtn').onclick = async () => {
   if (!currentRoom || !isHostOfRoom(currentRoom)) return;
   const newSongName = $('editSongName').value.trim();
@@ -829,8 +1058,9 @@ async function kickMember(targetUid) {
     return;
   }
 
-  const { doc, updateDoc, arrayUnion, increment, collection, addDoc, serverTimestamp } = window.FB;
+  const { doc, deleteDoc, updateDoc, arrayUnion, increment, collection, addDoc, serverTimestamp } = window.FB;
   try {
+    await deleteDoc(doc(db, 'rooms', currentRoom.id, 'members', targetUid)).catch(() => {});
     await updateDoc(doc(db, 'rooms', currentRoom.id), {
       kickedUids: arrayUnion(targetUid),
       memberCount: increment(-1)
@@ -844,199 +1074,44 @@ async function kickMember(targetUid) {
     renderHostMembers();
     setStatus('hostStatus', `'${targetName}'님을 강퇴했습니다.`);
   } catch (e) {
-    setStatus('hostStatus', '강퇴 처리 중 오류가 발생했습니다.', true);
+    setStatus('hostStatus', '강퇴 처리에 실패했어요.', true);
     console.error(e);
   }
 }
 
-$('readyBtn').onclick = async () => {
-  if (!currentRoom) return;
-  ready = true;
-  const ytParsed = parseYouTubeInput(currentRoom.songUrl);
-
-  if (ytParsed) {
-    renderYouTubeIframe(ytParsed.videoId, { autoplay: false, mute: false, start: ytParsed.startSec || 0 });
-    $('readyBtn').textContent = '✅ 재생 준비 완료';
-    setStatus('musicStatus', 'YouTube 퍼가기 플레이어 준비 완료! 자정에 자동 재생을 시도합니다.');
-    if (Date.now() >= (currentRoom.startsAt || targetTimestamp)) {
-      startSyncedPlayback();
-    }
-    return;
-  }
-
-  if (!currentRoom.songUrl) {
-    setStatus('musicStatus', '준비 완료! 자정 카운트다운이 끝나면 알려드릴게요.');
-    $('readyBtn').textContent = '✅ 준비 완료';
-    return;
-  }
-
-  try {
-    audio.src = currentRoom.songUrl;
-    audio.muted = true;
-    await audio.play();
-    audio.pause();
-    audio.currentTime = 0;
-    audio.muted = false;
-    $('readyBtn').textContent = '✅ 재생 준비 완료';
-    setStatus('musicStatus', '브라우저 재생 권한 확보 완료! 자정에 자동으로 시작됩니다.');
-    if (Date.now() >= (currentRoom.startsAt || targetTimestamp)) {
-      startSyncedPlayback();
-    }
-  } catch (err) {
-    audio.muted = false;
-    setStatus('musicStatus', '음원을 불러오지 못했어요. 직접 재생 가능한 MP3/OGG 주소인지 확인해주세요.', true);
-    $('manualPlayBtn').classList.remove('hidden');
-    console.warn(err);
-  }
-};
-
-$('unmuteBtn').onclick = () => {
-  const ytParsed = currentRoom && parseYouTubeInput(currentRoom.songUrl);
-  if (ytParsed) {
-    postYouTubeCommand('unMute');
-    postYouTubeCommand('setVolume', [100]);
-    postYouTubeCommand('playVideo');
-    $('unmuteBtn').classList.add('hidden');
-    setStatus('musicStatus', '유튜브 새해 첫곡 소리 켜짐 · 재생 중 ✦');
-    return;
-  }
-  audio.muted = false;
-  audio.play().catch(() => {});
-  $('unmuteBtn').classList.add('hidden');
-  setStatus('musicStatus', '새해 첫곡 소리 켜짐 · 재생 중 ✦');
-};
-
-function startSyncedPlayback() {
-  if (!currentRoom || !currentRoom.songUrl || hasStartedPlayback) return;
-  hasStartedPlayback = true;
-
-  const startAt = currentRoom.startsAt || targetTimestamp;
-  const elapsedSec = Math.max(0, (Date.now() - startAt) / 1000);
-  const ytParsed = parseYouTubeInput(currentRoom.songUrl);
-
-  if (ytParsed) {
-    const startSec = Math.floor(elapsedSec) + (ytParsed.startSec || 0);
-    renderYouTubeIframe(ytParsed.videoId, { autoplay: true, mute: true, start: startSec });
-    setTimeout(() => postYouTubeCommand('playVideo'), 350);
-    $('unmuteBtn').classList.remove('hidden');
-    $('manualPlayBtn').classList.remove('hidden');
-    $('manualPlayBtn').textContent = '▶ 수동 재생';
-    setStatus('musicStatus', '자정 시각이 되어 유튜브 재생을 시작했습니다. 소리를 들으려면 [소리 켜기]를 눌러주세요!');
-    return;
-  }
-
-  if (!audio.src) audio.src = currentRoom.songUrl;
-  const tryPlay = () => {
-    if (audio.duration && elapsedSec < audio.duration) {
-      audio.currentTime = elapsedSec;
-    } else if (!audio.duration && elapsedSec > 1) {
-      audio.currentTime = elapsedSec;
-    }
-    audio.play()
-      .then(() => {
-        $('manualPlayBtn').classList.add('hidden');
-        setStatus('musicStatus', '새해 첫곡 재생 중 ✦ 함께 듣고 있어요!');
-      })
-      .catch(() => {
-        audio.muted = true;
-        audio.play()
-          .then(() => {
-            $('unmuteBtn').classList.remove('hidden');
-            setStatus('musicStatus', '음소거 상태로 자동 재생 중입니다. [소리 켜기]를 눌러주세요!');
-          })
-          .catch(() => {
-            hasStartedPlayback = false;
-            $('manualPlayBtn').classList.remove('hidden');
-            $('manualPlayBtn').textContent = '▶ 지금 재생';
-            setStatus('musicStatus', '브라우저에서 자동 재생이 차단됐어요. [지금 재생] 버튼을 눌러주세요!', true);
-          });
-      });
-  };
-
-  if (audio.readyState >= 1) tryPlay();
-  else audio.addEventListener('loadedmetadata', tryPlay, { once: true });
-}
-
-$('manualPlayBtn').onclick = () => {
-  const ytParsed = currentRoom && parseYouTubeInput(currentRoom.songUrl);
-  if (ytParsed) {
-    renderYouTubeIframe(ytParsed.videoId, { autoplay: true, mute: false, start: ytParsed.startSec || 0 });
-    $('manualPlayBtn').classList.add('hidden');
-    setStatus('musicStatus', '유튜브 새해 첫곡 재생 중 ✦');
-    return;
-  }
-  hasStartedPlayback = false;
-  startSyncedPlayback();
-};
-
-setInterval(() => {
-  if (currentRoom && ready && !hasStartedPlayback) {
-    const startAt = currentRoom.startsAt || targetTimestamp;
-    if (Date.now() >= startAt) {
-      if (currentRoom.songUrl) startSyncedPlayback();
-      else {
-        hasStartedPlayback = true;
-        setStatus('musicStatus', '🎉 2027년 새해가 밝았습니다! 지금 첫곡을 재생하세요!');
-      }
-    }
-  }
-}, 150);
-
-async function sendChat() {
+async function sendChatMessage() {
   if (!currentRoom) return;
   const text = $('chatInput').value.trim();
-  if (!text || text.length > 300) return;
-
-  const name = getNickname();
+  if (!text) return;
+  const senderName = getNickname();
   $('chatInput').value = '';
 
   if (!configured) {
     demoMessages[currentRoom.id] = demoMessages[currentRoom.id] || [];
-    demoMessages[currentRoom.id].push({ name, text });
+    demoMessages[currentRoom.id].push({ name: senderName, text });
     renderMessages(demoMessages[currentRoom.id]);
     return;
   }
 
   const { collection, addDoc, serverTimestamp } = window.FB;
-  await addDoc(collection(db, 'rooms', currentRoom.id, 'messages'), {
-    name, text, uid, createdAt: serverTimestamp()
-  });
+  try {
+    await addDoc(collection(db, 'rooms', currentRoom.id, 'messages'), {
+      name: senderName,
+      text,
+      createdAt: serverTimestamp()
+    });
+  } catch (e) {
+    console.error(e);
+  }
 }
 
-$('sendBtn').onclick = sendChat;
-$('chatInput').onkeydown = e => { if (e.key === 'Enter') sendChat(); };
-
-$('copyBtn').onclick = async () => {
-  try {
-    await navigator.clipboard.writeText(location.href);
-    setStatus('musicStatus', '방 링크를 복사했어요! 친구에게 공유해보세요.');
-  } catch {
-    setStatus('musicStatus', '링크 복사에 실패했어요. 주소창에서 직접 복사해주세요.', true);
+$('sendBtn').onclick = sendChatMessage;
+$('chatInput').onkeydown = e => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    sendChatMessage();
   }
 };
-
-function leaveRoom(skipCountDecrement = false) {
-  if (currentRoom && configured && !skipCountDecrement) {
-    const { doc, updateDoc, increment } = window.FB;
-    updateDoc(doc(db, 'rooms', currentRoom.id), { memberCount: increment(-1) }).catch(() => {});
-  }
-  if (unsubMsgs) { unsubMsgs(); unsubMsgs = null; }
-  if (unsubRoomDoc) { unsubRoomDoc(); unsubRoomDoc = null; }
-  if (unsubMembers) { unsubMembers(); unsubMembers = null; }
-  resetMediaState();
-  currentRoom = null;
-  roomMembers = {};
-  $('party').classList.add('hidden');
-  $('lobby').classList.remove('hidden');
-  history.pushState({}, '', location.pathname);
-}
-$('leaveBtn').onclick = () => leaveRoom(false);
-window.addEventListener('beforeunload', () => {
-  if (currentRoom && configured) {
-    const { doc, updateDoc, increment } = window.FB;
-    updateDoc(doc(db, 'rooms', currentRoom.id), { memberCount: increment(-1) }).catch(() => {});
-  }
-});
 
 init();
 </script>
