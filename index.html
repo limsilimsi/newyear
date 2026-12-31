@@ -981,12 +981,14 @@ function setStatus(id, text, isDanger = false) {
 }
 
 
+
 async function init() {
   if (!configured) {
     $('demoBanner').classList.remove('hidden');
     latestRooms = demoRooms;
     renderRooms(demoRooms);
     syncAdminUI();
+
     const id = new URLSearchParams(location.search).get('room');
     if (id) enterRoom(id);
     return;
@@ -996,10 +998,9 @@ async function init() {
     const [
       { initializeApp },
       {
-        getFirestore, collection, query, orderBy,
-        onSnapshot, addDoc, doc, getDoc, getDocs,
-        setDoc, deleteDoc, updateDoc, arrayUnion,
-        increment, serverTimestamp, limit
+        getFirestore, collection, query, orderBy, onSnapshot,
+        addDoc, doc, getDoc, getDocs, setDoc, deleteDoc,
+        updateDoc, arrayUnion, increment, serverTimestamp, limit
       },
       { getAuth, signInAnonymously, onAuthStateChanged },
       { getAnalytics, isSupported }
@@ -1012,19 +1013,19 @@ async function init() {
 
     const app = initializeApp(firebaseConfig);
 
-    // Google Analytics 초기화
+    // Analytics 초기화: 실패해도 기존 Firebase 기능은 계속 실행
     try {
       if (await isSupported()) {
         getAnalytics(app);
-        console.log('Google Analytics 연결 성공!');
+        console.log('Analytics 초기화 성공');
       } else {
-        console.warn('Analytics를 지원하지 않는 환경입니다.');
+        console.warn('현재 환경에서 Analytics를 지원하지 않습니다.');
       }
-    } catch (analyticsError) {
-      console.error('Analytics 연결 실패:', analyticsError);
+    } catch (error) {
+      console.error('Analytics 초기화 실패:', error);
     }
 
-    // 기존 Firebase 기능 유지
+    // 기존 Firestore 기능
     db = getFirestore(app);
     auth = getAuth(app);
 
@@ -1052,9 +1053,10 @@ async function init() {
     $('roomList').innerHTML =
       '<div class="empty">Firebase 연결에 실패했어요. 설정과 보안 규칙을 확인해주세요.</div>';
 
-    console.error(e);
+    console.error('Firebase 초기화 오류:', e);
   }
 }
+
 
 
 function listenRooms() {
