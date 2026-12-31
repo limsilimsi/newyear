@@ -980,6 +980,7 @@ function setStatus(id, text, isDanger = false) {
   el.classList.toggle('danger', isDanger);
 }
 
+
 async function init() {
   if (!configured) {
     $('demoBanner').classList.remove('hidden');
@@ -994,32 +995,67 @@ async function init() {
   try {
     const [
       { initializeApp },
-      { getFirestore, collection, query, orderBy, onSnapshot, addDoc, doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc, arrayUnion, increment, serverTimestamp, limit },
-      { getAuth, signInAnonymously, onAuthStateChanged }
+      {
+        getFirestore, collection, query, orderBy,
+        onSnapshot, addDoc, doc, getDoc, getDocs,
+        setDoc, deleteDoc, updateDoc, arrayUnion,
+        increment, serverTimestamp, limit
+      },
+      { getAuth, signInAnonymously, onAuthStateChanged },
+      { getAnalytics, isSupported }
     ] = await Promise.all([
       import('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js'),
       import('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js'),
-      import('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js')
+      import('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js'),
+      import('https://www.gstatic.com/firebasejs/10.14.1/firebase-analytics.js')
     ]);
+
     const app = initializeApp(firebaseConfig);
+
+    // Google Analytics 초기화
+    try {
+      if (await isSupported()) {
+        getAnalytics(app);
+        console.log('Google Analytics 연결 성공!');
+      } else {
+        console.warn('Analytics를 지원하지 않는 환경입니다.');
+      }
+    } catch (analyticsError) {
+      console.error('Analytics 연결 실패:', analyticsError);
+    }
+
+    // 기존 Firebase 기능 유지
     db = getFirestore(app);
     auth = getAuth(app);
-    window.FB = { collection, query, orderBy, onSnapshot, addDoc, doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc, arrayUnion, increment, serverTimestamp, limit };
+
+    window.FB = {
+      collection, query, orderBy, onSnapshot,
+      addDoc, doc, getDoc, getDocs, setDoc,
+      deleteDoc, updateDoc, arrayUnion, increment,
+      serverTimestamp, limit
+    };
+
     await signInAnonymously(auth);
+
     onAuthStateChanged(auth, u => {
       if (u) {
         uid = u.uid;
         listenRooms();
         syncAdminUI();
+
         const id = new URLSearchParams(location.search).get('room');
         if (id && !currentRoom) enterRoom(id);
       }
     });
+
   } catch (e) {
-    $('roomList').innerHTML = '<div class="empty">Firebase 연결에 실패했어요. 설정과 보안 규칙을 확인해주세요.</div>';
+    $('roomList').innerHTML =
+      '<div class="empty">Firebase 연결에 실패했어요. 설정과 보안 규칙을 확인해주세요.</div>';
+
     console.error(e);
   }
 }
+
 
 function listenRooms() {
   if (!configured) {
